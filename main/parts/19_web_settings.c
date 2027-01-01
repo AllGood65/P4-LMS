@@ -915,6 +915,12 @@ static esp_err_t web_send_page(httpd_req_t *req, const char *notice, bool notice
     web_add(&o, " &middot; weather from Open-Meteo (free, no account).</p>");
 
     /* your own weather station */
+    web_add(&o, "<div class='row'><div><label>Weather screensaver style</label><select name='wx_style'>"
+                "<option value='1'%s>Big and bold</option><option value='2'%s>Sky scene</option>"
+                "<option value='3'%s>Clock first</option><option value='0'%s>Classic (as before)</option>"
+                "</select></div><div></div></div>",
+            wx_style == 1 ? " selected" : "", wx_style == 2 ? " selected" : "",
+            wx_style == 3 ? " selected" : "", wx_style == 0 ? " selected" : "");
     web_add(&o, "<div class='row'><div><label>Current readings from</label>"
                 "<select name='wx_src' id='wxsrc' onchange='wxShow()'>"
                 "<option value='0'%s>Open-Meteo (the location above)</option>"
@@ -1296,7 +1302,9 @@ static esp_err_t web_post_save(httpd_req_t *req)
         const int src = web_clamp_int(v, 0, 2, wx_src);
         web_field(body, "wx_sky", v, sizeof(v));
         const bool sky = web_clamp_int(v, 0, 1, wx_sky ? 1 : 0) != 0;
-        weather_set_station(src, sky, hw, ht, hh, hws, hp, hin, url);
+        web_field(body, "wx_style", v, sizeof(v));
+        const int style = web_clamp_int(v, 0, WX_STYLE_COUNT - 1, wx_style);
+        weather_set_station(src, sky, style, hw, ht, hh, hws, hp, hin, url);
     }
     /* Room order: sort by the chosen positions.  A room moved up goes ahead
      * of the one that kept that number, and a room moved down goes after it,

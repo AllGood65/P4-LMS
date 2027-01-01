@@ -46,12 +46,18 @@ static volatile uint32_t wx_version = 0;     /* bumped on every new reading   */
 static char wx_status[160] = "No location set - type one on the web page.";
 
 /* The next three days (tomorrow first). */
-#define WX_FC_DAYS 3
+#define WX_FC_DAYS 5
 static volatile int   wx_fc_n = 0;
 static volatile int   wx_fc_code[WX_FC_DAYS];
 static volatile float wx_fc_hi[WX_FC_DAYS], wx_fc_lo[WX_FC_DAYS];
 static char wx_fc_day[WX_FC_DAYS][4];                 /* "MON" */
 static volatile float wx_press = -1.0f;                /* Open-Meteo sea-level pressure, shown units */
+static volatile float wx_today_hi = NAN, wx_today_lo = NAN;   /* today's forecast high / low  */
+
+/* How the Weather screensaver is laid out (web page; the Android app has its own). */
+enum { WX_STYLE_CLASSIC = 0, WX_STYLE_BIG = 1, WX_STYLE_SKY = 2, WX_STYLE_CLOCK = 3, WX_STYLE_COUNT };
+#define WX_NVS_STYLE  "wx_style"
+static volatile int wx_style = WX_STYLE_BIG;
 
 /* ---- your own station ---- */
 #define WX_NVS_SRC    "wx_src"
@@ -98,6 +104,7 @@ static void weather_load(void)
     if (nvs_get_u8(nvs, WX_NVS_UNITS, &u) == ESP_OK) wx_units = (u != 0);
     if (nvs_get_u8(nvs, WX_NVS_SRC, &u) == ESP_OK && u <= WX_SRC_LOCAL) wx_src = u;
     if (nvs_get_u8(nvs, WX_NVS_SKY, &u) == ESP_OK) wx_sky = (u != 0);
+    if (nvs_get_u8(nvs, WX_NVS_STYLE, &u) == ESP_OK && u < WX_STYLE_COUNT) wx_style = u;
     struct { const char *key; char *dst; size_t size; } strs[] = {
         { WX_NVS_HAW, wx_ha_weather, sizeof(wx_ha_weather) }, { WX_NVS_HAT, wx_ha_temp, sizeof(wx_ha_temp) },
         { WX_NVS_HAH, wx_ha_hum, sizeof(wx_ha_hum) },         { WX_NVS_HAWS, wx_ha_wind, sizeof(wx_ha_wind) },
@@ -124,6 +131,7 @@ static void weather_save(void)
     nvs_set_u8(nvs, WX_NVS_UNITS, wx_units ? 1 : 0);
     nvs_set_u8(nvs, WX_NVS_SRC, (uint8_t)wx_src);
     nvs_set_u8(nvs, WX_NVS_SKY, wx_sky ? 1 : 0);
+    nvs_set_u8(nvs, WX_NVS_STYLE, (uint8_t)wx_style);
     nvs_set_str(nvs, WX_NVS_HAW, wx_ha_weather);
     nvs_set_str(nvs, WX_NVS_HAT, wx_ha_temp);
     nvs_set_str(nvs, WX_NVS_HAH, wx_ha_hum);
@@ -298,7 +306,7 @@ static void weather_fetch(void)
     snprintf(path, sizeof(path),
              "/v1/forecast?latitude=%s&longitude=%s&current=temperature_2m,relative_humidity_2m,"
              "weather_code,wind_speed_10m,is_day,pressure_msl&daily=weather_code,temperature_2m_max,"
-             "temperature_2m_min&forecast_days=4&timezone=auto&temperature_unit=%s&wind_speed_unit=%s",
+             "temperature_2m_min&forecast_days=6&timezone=auto&temperature_unit=%s&wind_speed_unit=%s",
              wx_lat, wx_lon, wx_units ? "fahrenheit" : "celsius", wx_units ? "mph" : "kmh");
     char *buf = heap_caps_malloc(8192, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (buf == NULL) return;
@@ -333,6 +341,9 @@ static void weather_fetch(void)
             cJSON *co = cJSON_GetObjectItem(daily, "weather_code");
             cJSON *hi = cJSON_GetObjectItem(daily, "temperature_2m_max");
             cJSON *lo = cJSON_GetObjectItem(daily, "temperature_2m_min");
+            cJSON *h0 = cJSON_GetArrayItem(hi, 0), *l0 = cJSON_GetArrayItem(lo, 0);
+            wx_today_hi = cJSON_IsNumber(h0) ? (float)h0->valuedouble : NAN;
+            wx_today_lo = cJSON_IsNumber(l0) ? (float)l0->valuedouble : NAN;
             int n = 0;
             for (int k = 1; k <= WX_FC_DAYS && cJSON_IsArray(tm); k++) {
                 cJSON *t1 = cJSON_GetArrayItem(tm, k);
@@ -771,7 +782,7 @@ static void weather_now(wx_now_t *n)
 
 /* Web page: where the current readings come from.  Strings are trimmed;
  * any change reads the station again at the next tick. */
-static void weather_set_station(int src, bool sky, const char *ha_weather, const char *ha_temp,
+static void weather_set_station(int src, bool sky, int style, const char *ha_weather, const char *ha_temp,
                                 const char *ha_hum, const char *ha_wind, const char *ha_press,
                                 const char *ha_indoor, const char *url)
 {
@@ -781,7 +792,7 @@ static void weather_set_station(int src, bool sky, const char *ha_weather, const
         { ha_press, wx_ha_press, sizeof(wx_ha_press) },       { ha_indoor, wx_ha_indoor, sizeof(wx_ha_indoor) },
         { url, wx_url, sizeof(wx_url) },
     };
-    bool changed = (src != wx_src) || (sky != wx_sky);
+    bool changed = (src != wx_src) || (sky != wx_sky) || (style != wx_style);
     for (size_t k = 0; k < sizeof(f) / sizeof(f[0]); k++) {
         char t[128];
         const char *in = f[k].in ? f[k].in : "";
@@ -796,6 +807,7 @@ static void weather_set_station(int src, bool sky, const char *ha_weather, const
     }
     wx_src = src;
     wx_sky = sky;
+    wx_style = style;
     if (changed) {
         st_ms = 0;
         st_tried_ms = 0;

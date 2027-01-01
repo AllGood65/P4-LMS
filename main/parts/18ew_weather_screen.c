@@ -513,6 +513,58 @@ static void ss_wx_layout(int style)
 
 /* ------------------------------------------------------------ updating */
 
+/* The sky is a dithered picture, not an LVGL gradient: this screen has only
+ * 32 levels of red and blue (64 of green), so a dark fade drawn plainly
+ * shows as 3 or 4 wide bands with a green tinge.  Mixing the two nearest
+ * levels in a fine 8 x 8 pattern gives a smooth fade.  It is drawn once per
+ * change of weather into a 32 px wide strip (38 KB of PSRAM) that the sky
+ * object repeats across the screen. */
+#define WX_SKY_TILE_W 32
+#define WX_SKY_H      600
+static uint16_t      *ss_wx_sky_px = NULL;
+static lv_image_dsc_t ss_wx_sky_img;
+
+static bool ss_wx_sky_render(uint32_t top, uint32_t bottom)
+{
+    static const uint8_t bayer[8][8] = {
+        {  0, 32,  8, 40,  2, 34, 10, 42 }, { 48, 16, 56, 24, 50, 18, 58, 26 },
+        { 12, 44,  4, 36, 14, 46,  6, 38 }, { 60, 28, 52, 20, 62, 30, 54, 22 },
+        {  3, 35, 11, 43,  1, 33,  9, 41 }, { 51, 19, 59, 27, 49, 17, 57, 25 },
+        { 15, 47,  7, 39, 13, 45,  5, 37 }, { 63, 31, 55, 23, 61, 29, 53, 21 },
+    };
+    if (ss_wx_sky_px == NULL) {
+        ss_wx_sky_px = heap_caps_malloc(WX_SKY_TILE_W * WX_SKY_H * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (ss_wx_sky_px == NULL) return false;
+    }
+    const float r0 = (float)((top >> 16) & 255), g0 = (float)((top >> 8) & 255), b0 = (float)(top & 255);
+    const float r1 = (float)((bottom >> 16) & 255), g1 = (float)((bottom >> 8) & 255), b1 = (float)(bottom & 255);
+    for (int y = 0; y < WX_SKY_H; y++) {
+        const float t = (float)y / (float)(WX_SKY_H - 1);
+        const float r = (r0 + (r1 - r0) * t) * 31.0f / 255.0f;
+        const float g = (g0 + (g1 - g0) * t) * 63.0f / 255.0f;
+        const float b = (b0 + (b1 - b0) * t) * 31.0f / 255.0f;
+        uint16_t *row = &ss_wx_sky_px[y * WX_SKY_TILE_W];
+        for (int x = 0; x < WX_SKY_TILE_W; x++) {
+            const float th = ((float)bayer[y & 7][x & 7] + 0.5f) / 64.0f;
+            int rr = (int)(r + th), gg = (int)(g + th), bb = (int)(b + th);
+            if (rr > 31) rr = 31;
+            if (gg > 63) gg = 63;
+            if (bb > 31) bb = 31;
+            row[x] = (uint16_t)((rr << 11) | (gg << 5) | bb);
+        }
+    }
+    memset(&ss_wx_sky_img, 0, sizeof(ss_wx_sky_img));
+    ss_wx_sky_img.header.magic = LV_IMAGE_HEADER_MAGIC;
+    ss_wx_sky_img.header.cf = LV_COLOR_FORMAT_RGB565;
+    ss_wx_sky_img.header.w = WX_SKY_TILE_W;
+    ss_wx_sky_img.header.h = WX_SKY_H;
+    ss_wx_sky_img.header.stride = WX_SKY_TILE_W * 2;
+    ss_wx_sky_img.data_size = WX_SKY_TILE_W * WX_SKY_H * 2;
+    ss_wx_sky_img.data = (const uint8_t *)ss_wx_sky_px;
+    lv_image_cache_drop(&ss_wx_sky_img);             /* same address, new picture */
+    return true;
+}
+
 static void ss_wx_set_sky(const wx_now_t *wn)
 {
     uint32_t top = 0, bottom = 0;
@@ -522,7 +574,14 @@ static void ss_wx_set_sky(const wx_now_t *wn)
     ss_wx_sky_bottom = bottom;
     if (top == 0) {
         lv_obj_set_style_bg_opa(ss_wx_sky, LV_OPA_TRANSP, 0);
-    } else {
+        lv_obj_set_style_bg_image_src(ss_wx_sky, NULL, 0);
+    } else if (ss_wx_sky_render(top, bottom)) {
+        lv_obj_set_style_bg_opa(ss_wx_sky, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_bg_image_src(ss_wx_sky, NULL, 0);     /* let go, so the new picture is read */
+        lv_obj_set_style_bg_image_src(ss_wx_sky, &ss_wx_sky_img, 0);
+        lv_obj_set_style_bg_image_tiled(ss_wx_sky, true, 0);
+        lv_obj_invalidate(ss_wx_sky);
+    } else {                                          /* no memory: the plain fade */
         lv_obj_set_style_bg_opa(ss_wx_sky, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(ss_wx_sky, lv_color_hex(top), 0);
         lv_obj_set_style_bg_grad_color(ss_wx_sky, lv_color_hex(bottom), 0);

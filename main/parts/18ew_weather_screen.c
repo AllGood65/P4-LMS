@@ -69,6 +69,13 @@ static uint32_t ss_wx_temp_color(float t)
     return 0xFF9F4A;
 }
 
+/* A whole-number temperature: rounded, and never "-0". */
+static int ss_wx_round(float v)
+{
+    const int r = (int)lroundf(v);
+    return r == 0 ? 0 : r;
+}
+
 /* ------------------------------------------------------------ drawing */
 
 static void ss_wx_circle(lv_layer_t *layer, int32_t x, int32_t y, int32_t r, uint32_t rgb, lv_opa_t opa)
@@ -230,19 +237,19 @@ static void ss_wx_chip_draw_cb(lv_event_t *e)
             ld.p1.x = x - 11; ld.p1.y = y + 3; ld.p2.x = x + 10; ld.p2.y = y + 3; lv_draw_line(layer, &ld);
             ld.p1.x = x - 7;  ld.p1.y = y + 10; ld.p2.x = x + 3; ld.p2.y = y + 10; lv_draw_line(layer, &ld);
             break;
-        case 2: {                                           /* a violet gauge */
+        case 2: {                                           /* a violet dial */
             lv_draw_arc_dsc_t ad;
             lv_draw_arc_dsc_init(&ad);
             ad.color = lv_color_hex(0xC9A7FF);
             ad.width = 3;
-            ad.rounded = 1;
-            ad.center.x = x; ad.center.y = y + 4;
+            ad.center.x = x; ad.center.y = y;
             ad.radius = 11;
-            ad.start_angle = 180; ad.end_angle = 360;
+            ad.start_angle = 0; ad.end_angle = 360;
             lv_draw_arc(layer, &ad);
             ld.color = lv_color_hex(0xC9A7FF);
-            ld.p1.x = x; ld.p1.y = y + 4; ld.p2.x = x + 6; ld.p2.y = y - 4;
+            ld.p1.x = x; ld.p1.y = y; ld.p2.x = x + 5; ld.p2.y = y - 6;
             lv_draw_line(layer, &ld);
+            ss_wx_circle(layer, x, y, 2, 0xC9A7FF, LV_OPA_COVER);
             break;
         }
         default:                                            /* a peach house */
@@ -528,9 +535,8 @@ static int32_t ss_wx_set_temp(float t, uint32_t color)
     char tmp[16];
     const bool classic = ss_wx_laid_style == WX_STYLE_CLASSIC;
     if (isnan(t)) tmp[0] = '\0';
-    else if (classic) snprintf(tmp, sizeof(tmp), "%.0f\xC2\xB0", (double)t);
-    else snprintf(tmp, sizeof(tmp), "%.0f", (double)t);
-    if (strcmp(tmp, "-0") == 0) snprintf(tmp, sizeof(tmp), "0");
+    else if (classic) snprintf(tmp, sizeof(tmp), "%d\xC2\xB0", ss_wx_round(t));
+    else snprintf(tmp, sizeof(tmp), "%d", ss_wx_round(t));
     ui_set_label(ss_wx_temp, tmp);
     lv_obj_set_style_text_color(ss_wx_temp, lv_color_hex(classic ? UI_TEXT : color), 0);
     lv_obj_update_layout(ss_wx_temp);
@@ -644,7 +650,7 @@ static void ss_wx_tick(void)
     ui_set_label(ss_wx_cond, wn.words);
     char hl[48] = "";
     if (!isnan(wx_today_hi) && !isnan(wx_today_lo) && wx_have)
-        snprintf(hl, sizeof(hl), "High %.0f\xC2\xB0  " LV_SYMBOL_BULLET "  Low %.0f\xC2\xB0", (double)wx_today_hi, (double)wx_today_lo);
+        snprintf(hl, sizeof(hl), "High %d\xC2\xB0  " LV_SYMBOL_BULLET "  Low %d\xC2\xB0", ss_wx_round(wx_today_hi), ss_wx_round(wx_today_lo));
     ui_set_label(ss_wx_hilo, hl);
 
     /* the readings */
@@ -653,14 +659,14 @@ static void ss_wx_tick(void)
     if (!isnan(wn.hum))    snprintf(v[0], sizeof(v[0]), "%.0f%%", (double)wn.hum);
     if (!isnan(wn.wind))   snprintf(v[1], sizeof(v[1]), "%.0f %s", (double)wn.wind, wx_units ? "mph" : "km/h");
     if (!isnan(wn.press))  snprintf(v[2], sizeof(v[2]), wx_units ? "%.2f inHg" : "%.0f hPa", (double)wn.press);
-    if (!isnan(wn.indoor)) snprintf(v[3], sizeof(v[3]), "%.0f\xC2\xB0%s", (double)wn.indoor,
+    if (!isnan(wn.indoor)) snprintf(v[3], sizeof(v[3]), "%d\xC2\xB0%s", ss_wx_round(wn.indoor),
                                     style == WX_STYLE_BIG ? "" : " in");
     if (classic) {
         char det[112] = "", det2[112] = "";
         if (v[0][0]) snprintf(det, sizeof(det), "Humidity %s", v[0]);
         if (v[1][0]) { size_t n = strlen(det); snprintf(det + n, sizeof(det) - n, "%sWind %s", n ? "  " LV_SYMBOL_BULLET "  " : "", v[1]); }
         if (v[2][0]) snprintf(det2, sizeof(det2), "Pressure %s", v[2]);
-        if (v[3][0]) { size_t n = strlen(det2); snprintf(det2 + n, sizeof(det2) - n, "%sIndoors %.0f\xC2\xB0", n ? "  " LV_SYMBOL_BULLET "  " : "", (double)wn.indoor); }
+        if (v[3][0]) { size_t n = strlen(det2); snprintf(det2 + n, sizeof(det2) - n, "%sIndoors %d\xC2\xB0", n ? "  " LV_SYMBOL_BULLET "  " : "", ss_wx_round(wn.indoor)); }
         ui_set_label(ss_wx_detail, det);
         ui_set_label(ss_wx_detail2, det2);
     } else {
@@ -710,11 +716,11 @@ static void ss_wx_tick(void)
             char hi[16], lo[16];
             ui_set_label(ss_wx_fc_day[k], wx_fc_day[k]);
             if (classic) {
-                snprintf(hi, sizeof(hi), "%.0f\xC2\xB0 / %.0f\xC2\xB0", (double)wx_fc_hi[k], (double)wx_fc_lo[k]);
+                snprintf(hi, sizeof(hi), "%d\xC2\xB0 / %d\xC2\xB0", ss_wx_round(wx_fc_hi[k]), ss_wx_round(wx_fc_lo[k]));
                 ui_set_label(ss_wx_fc_hi[k], hi);
             } else {
-                snprintf(hi, sizeof(hi), "%.0f\xC2\xB0", (double)wx_fc_hi[k]);
-                snprintf(lo, sizeof(lo), "%.0f\xC2\xB0", (double)wx_fc_lo[k]);
+                snprintf(hi, sizeof(hi), "%d\xC2\xB0", ss_wx_round(wx_fc_hi[k]));
+                snprintf(lo, sizeof(lo), "%d\xC2\xB0", ss_wx_round(wx_fc_lo[k]));
                 ui_set_label(ss_wx_fc_hi[k], hi);
                 ui_set_label(ss_wx_fc_lo[k], lo);
                 lv_obj_set_style_text_color(ss_wx_fc_hi[k], lv_color_hex(ss_wx_temp_color(wx_fc_hi[k])), 0);

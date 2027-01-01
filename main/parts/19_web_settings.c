@@ -950,8 +950,8 @@ static esp_err_t web_send_page(httpd_req_t *req, const char *notice, bool notice
                 "<input type='text' name='wx_url' maxlength='126' "
                 "placeholder='e.g. http://192.168.1.50/get_livedata_info' value='");
     web_add_escaped(&o, wx_url);
-    web_add(&o, "'><p class='small'>An Ecowitt gateway: <i>http://its-address/get_livedata_info</i> &middot; "
-                "CumulusMX: <i>http://its-address:8998/realtimegauges.txt</i> (any web address that gives "
+    web_add(&o, "'><p class='small'>An Ecowitt gateway: just its address, e.g. <i>192.168.1.50</i> &middot; "
+                "CumulusMX: its address and port, e.g. <i>192.168.1.20:8998</i> (any web address that gives "
                 "JSON with temperature, humidity, wind and pressure works too).</p></div>"
                 "<div id='wxin'><label>Indoor temperature sensor in Home Assistant (optional)</label>"
                 "<input type='text' name='wx_ha_in' maxlength='78' placeholder='e.g. sensor.living_room_temperature' value='");

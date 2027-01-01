@@ -541,13 +541,37 @@ static bool wx_read_ha(wx_reading_t *r, char *buf, size_t size, char *why, size_
 
 static bool wx_parse_station(const char *buf, wx_reading_t *r, char *why, size_t why_size);
 
+/* CumulusMX's built-in interface (port 8998) answers this with live JSON. */
+#define WX_CMX_API "/api/tags/process.json?rc&temp&hum&wspeed&press&intemp" \
+                   "&tempunitnodeg&windunit&pressunit&isdaylight"
+
+/* The full address to ask. Adds http:// if missing. A bare address (no path)
+ * gets the usual one: CumulusMX's API on port 8998, else an Ecowitt gateway's
+ * get_livedata_info. CumulusMX's port doesn't serve realtimegauges.txt, so
+ * that is swapped for the API too. */
+static void wx_station_url(char *url, size_t size)
+{
+    const char *sep = strstr(wx_url, "://");
+    const char *scheme = sep ? "" : "http://";
+    const char *host = sep ? sep + 3 : wx_url;
+    const char *path = strchr(host, '/');
+    const int upto = path ? (int)(path - wx_url) : (int)strlen(wx_url);   /* scheme + host[:port] */
+    const bool cmx = strstr(wx_url, ":8998") != NULL;
+    const bool bare = path == NULL || strcmp(path, "/") == 0;
+    if ((bare && cmx) || (cmx && strstr(path, "realtimegauges.txt") != NULL))
+        snprintf(url, size, "%s%.*s%s", scheme, upto, wx_url, WX_CMX_API);
+    else if (bare)
+        snprintf(url, size, "%s%.*s/get_livedata_info", scheme, upto, wx_url);
+    else
+        snprintf(url, size, "%s%s", scheme, wx_url);
+}
+
 /* A station's own web address: Ecowitt gateway, CumulusMX, or flat JSON. */
 static bool wx_read_local(wx_reading_t *r, char *buf, size_t size, char *why, size_t why_size)
 {
     if (wx_url[0] == '\0') { snprintf(why, why_size, "Type the station's address below"); return false; }
-    char url[sizeof(wx_url) + 8];
-    if (strstr(wx_url, "://") == NULL) snprintf(url, sizeof(url), "http://%s", wx_url);
-    else snprintf(url, sizeof(url), "%s", wx_url);
+    char url[sizeof(wx_url) + 128];
+    wx_station_url(url, sizeof(url));
     esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_GET, .timeout_ms = 4000,
                                      .buffer_size = 2048, .buffer_size_tx = 1024 };
     if (strncmp(url, "https", 5) == 0) cfg.crt_bundle_attach = esp_crt_bundle_attach;
@@ -611,9 +635,15 @@ static bool wx_parse_station(const char *buf, wx_reading_t *r, char *why, size_t
     } else {
         /* CumulusMX realtimegauges.txt ("temp", "hum", "wspeed", "press",
          * "TempUnit"...), or any flat JSON with plain names. */
+        /* realtimegauges.txt says "TempUnit"; CumulusMX's own api/tags
+         * reply says "tempunitnodeg" / "tempunit", "windunit", "pressunit". */
         cJSON *tu = cJSON_GetObjectItem(j, "TempUnit");
+        if (!cJSON_IsString(tu)) tu = cJSON_GetObjectItem(j, "tempunitnodeg");
+        if (!cJSON_IsString(tu)) tu = cJSON_GetObjectItem(j, "tempunit");
         cJSON *wu = cJSON_GetObjectItem(j, "WindUnit");
+        if (!cJSON_IsString(wu)) wu = cJSON_GetObjectItem(j, "windunit");
         cJSON *pu = cJSON_GetObjectItem(j, "PressUnit");
+        if (!cJSON_IsString(pu)) pu = cJSON_GetObjectItem(j, "pressunit");
         const char *tun = cJSON_IsString(tu) ? tu->valuestring : NULL;
         const char *wun = cJSON_IsString(wu) ? wu->valuestring : NULL;
         const char *pun = cJSON_IsString(pu) ? pu->valuestring : NULL;

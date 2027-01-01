@@ -601,7 +601,31 @@ static void ss_vu_tick(void)
 /* ======================================================== weather clock */
 static lv_obj_t *ss_wx_box = NULL, *ss_wx_clock = NULL, *ss_wx_date = NULL, *ss_wx_icon = NULL;
 static lv_obj_t *ss_wx_temp = NULL, *ss_wx_cond = NULL, *ss_wx_detail = NULL, *ss_wx_src = NULL;
+static lv_obj_t *ss_wx_detail2 = NULL;
 static uint32_t ss_wx_shown_version = 0xFFFFFFFF;
+static uint32_t ss_wx_sky_top = 0, ss_wx_sky_bottom = 0;   /* background now (0: plain black) */
+
+/* A dark sky for the conditions: top and bottom of the background. */
+static void ss_wx_sky_colors(int code, bool day, uint32_t *top, uint32_t *bottom)
+{
+    wx_icon_t icon;
+    (void)weather_words_day(code, day, &icon);
+    switch (icon) {
+        case WX_ICON_SUN:    *top = 0x0E3358; *bottom = 0x03101E; break;
+        case WX_ICON_MOON:   *top = 0x0A1030; *bottom = 0x010206; break;
+        case WX_ICON_PARTLY: *top = day ? 0x16304A : 0x0C1428; *bottom = day ? 0x050D16 : 0x020408; break;
+        case WX_ICON_FOG:    *top = 0x22262C; *bottom = 0x0A0B0D; break;
+        case WX_ICON_RAIN:   *top = 0x122030; *bottom = 0x04080C; break;
+        case WX_ICON_SNOW:   *top = 0x24303C; *bottom = 0x0A0E14; break;
+        case WX_ICON_STORM:  *top = 0x221830; *bottom = 0x07040A; break;
+        case WX_ICON_CLOUD:
+        default:             *top = day ? 0x1E232A : 0x11141A; *bottom = 0x07080A; break;
+    }
+    if (!day && icon != WX_ICON_MOON) {          /* nights are darker */
+        lv_color_t t = lv_color_mix(lv_color_hex(*top), lv_color_hex(0x000000), 150);
+        *top = lv_color_to_u32(t) & 0xFFFFFF;
+    }
+}
 static lv_obj_t *ss_wx_fc_day[WX_FC_DAYS], *ss_wx_fc_icon[WX_FC_DAYS], *ss_wx_fc_temp[WX_FC_DAYS];
 
 static void ss_wx_circle(lv_layer_t *layer, int32_t x, int32_t y, int32_t r, uint32_t rgb, lv_opa_t opa)
@@ -633,16 +657,18 @@ static void ss_wx_cloud(lv_layer_t *layer, int32_t x, int32_t y, uint32_t rgb)
  * size through the object's transform - only redrawn when the data changes). */
 static void ss_wx_icon_draw_cb(lv_event_t *e)
 {
-    if (!wx_have) return;
     const int which = (int)(intptr_t)lv_event_get_user_data(e);
-    if (which >= wx_fc_n) return;
+    wx_now_t now;
+    weather_now(&now);
+    if (which < 0 && now.code < 0) return;
+    if (which >= 0 && (!wx_have || which >= wx_fc_n)) return;
     lv_layer_t *layer = lv_event_get_layer(e);
     lv_obj_t *obj = (lv_obj_t *)lv_event_get_target(e);
     lv_area_t c;
     lv_obj_get_coords(obj, &c);
     const int32_t x = (c.x1 + c.x2) / 2, y = (c.y1 + c.y2) / 2;
     wx_icon_t icon;
-    (void)weather_words(which < 0 ? wx_code : wx_fc_code[which], &icon);
+    (void)weather_words_day(which < 0 ? now.code : wx_fc_code[which], which < 0 ? now.day : true, &icon);
     if (which >= 0 && icon == WX_ICON_MOON) icon = WX_ICON_SUN;      /* days, not nights */
     const uint32_t sun = 0xFFC857, cloud = 0xB8A8B4, dark = 0x7A6A78, drop = 0x7FB2E5;
     lv_draw_line_dsc_t ld;
@@ -661,7 +687,11 @@ static void ss_wx_icon_draw_cb(lv_event_t *e)
             break;
         case WX_ICON_MOON:
             ss_wx_circle(layer, x, y, 32, 0xE8DCC0, LV_OPA_COVER);
-            ss_wx_circle(layer, x + 16, y - 10, 28, 0x000000, LV_OPA_COVER);
+            /* the bite out of the moon is the sky colour behind it */
+            ss_wx_circle(layer, x + 16, y - 10, 28, ss_wx_sky_top == 0 ? 0x000000 :
+                         lv_color_to_u32(lv_color_mix(lv_color_hex(ss_wx_sky_bottom), lv_color_hex(ss_wx_sky_top),
+                                                      (uint8_t)((y - 10) * 255 / 600))) & 0xFFFFFF,
+                         LV_OPA_COVER);
             break;
         case WX_ICON_PARTLY:
             ss_wx_circle(layer, x + 22, y - 18, 26, sun, LV_OPA_COVER);
@@ -750,8 +780,9 @@ static void ss_wx_create(lv_obj_t *overlay)
 
     ss_wx_temp = ui_text(ss_wx_box, "", &p4_font_48, UI_TEXT, 440, 318, 170);
     ss_wx_cond = ui_text(ss_wx_box, "", &p4_font_28, UI_TEXT_SOFT, 580, 300, 400);
-    ss_wx_detail = ui_text(ss_wx_box, "", &p4_font_16, UI_TEXT_DIM, 580, 342, 400);
-    ss_wx_src = ui_text(ss_wx_box, "", &p4_font_14, UI_TEXT_DIM, 580, 370, 400);
+    ss_wx_detail = ui_text(ss_wx_box, "", &p4_font_16, UI_TEXT_DIM, 580, 342, 420);
+    ss_wx_detail2 = ui_text(ss_wx_box, "", &p4_font_16, UI_TEXT_DIM, 580, 366, 420);
+    ss_wx_src = ui_text(ss_wx_box, "", &p4_font_14, UI_TEXT_DIM, 580, 394, 420);
     lv_obj_set_style_text_color(ss_wx_src, ss_dim(0x9A7688, 70), 0);
 }
 
@@ -766,25 +797,60 @@ static void ss_wx_tick(void)
         for (char *p = d; *p; p++) *p = (char)toupper((unsigned char)*p);
         ui_set_label(ss_wx_date, d);
     }
-    if (wx_version == ss_wx_shown_version) return;
-    ss_wx_shown_version = wx_version;
-    if (wx_have) {
-        char tmp[16], det[96];
-        snprintf(tmp, sizeof(tmp), "%.0f\xC2\xB0", (double)wx_temp);          /* degree sign */
+    wx_now_t wn;
+    weather_now(&wn);
+    /* redraw when there is a new reading, or the station's reading just went stale */
+    const uint32_t sig = wx_version * 4u + (wn.from_station ? 2u : 0u) + (wn.day ? 1u : 0u);
+    if (sig == ss_wx_shown_version) return;
+    ss_wx_shown_version = sig;
+
+    /* the sky behind it all */
+    uint32_t top = 0, bottom = 0;
+    if (wx_sky && wn.code >= 0) ss_wx_sky_colors(wn.code, wn.day, &top, &bottom);
+    if (top != ss_wx_sky_top || bottom != ss_wx_sky_bottom) {
+        ss_wx_sky_top = top;
+        ss_wx_sky_bottom = bottom;
+        if (top == 0) {
+            lv_obj_set_style_bg_opa(ss_wx_box, LV_OPA_TRANSP, 0);
+        } else {
+            lv_obj_set_style_bg_opa(ss_wx_box, LV_OPA_COVER, 0);
+            lv_obj_set_style_bg_color(ss_wx_box, lv_color_hex(top), 0);
+            lv_obj_set_style_bg_grad_color(ss_wx_box, lv_color_hex(bottom), 0);
+            lv_obj_set_style_bg_grad_dir(ss_wx_box, LV_GRAD_DIR_VER, 0);
+        }
+    }
+
+    if (wn.have) {
+        char tmp[16], det[112], det2[112];
+        if (!isnan(wn.temp)) snprintf(tmp, sizeof(tmp), "%.0f\xC2\xB0", (double)wn.temp);   /* degree sign */
+        else tmp[0] = '\0';
         ui_set_label(ss_wx_temp, tmp);
-        wx_icon_t icon;
-        ui_set_label(ss_wx_cond, weather_words(wx_code, &icon));
-        det[0] = '\0';
-        if (wx_humidity >= 0) snprintf(det, sizeof(det), "Humidity %d%%", wx_humidity);
-        if (wx_wind >= 0.0f) {
+        ui_set_label(ss_wx_cond, wn.words);
+        det[0] = det2[0] = '\0';
+        if (!isnan(wn.hum)) snprintf(det, sizeof(det), "Humidity %.0f%%", (double)wn.hum);
+        if (!isnan(wn.wind)) {
             const size_t n = strlen(det);
             snprintf(det + n, sizeof(det) - n, "%sWind %.0f %s", n ? "  " LV_SYMBOL_BULLET "  " : "",
-                     (double)wx_wind, wx_units ? "mph" : "km/h");
+                     (double)wn.wind, wx_units ? "mph" : "km/h");
+        }
+        if (!isnan(wn.press)) {
+            if (wx_units) snprintf(det2, sizeof(det2), "Pressure %.2f inHg", (double)wn.press);
+            else          snprintf(det2, sizeof(det2), "Pressure %.0f hPa", (double)wn.press);
+        }
+        if (!isnan(wn.indoor)) {
+            const size_t n = strlen(det2);
+            snprintf(det2 + n, sizeof(det2) - n, "%sIndoors %.0f\xC2\xB0", n ? "  " LV_SYMBOL_BULLET "  " : "",
+                     (double)wn.indoor);
         }
         ui_set_label(ss_wx_detail, det);
-        ui_set_label(ss_wx_src, wx_place);
+        ui_set_label(ss_wx_detail2, det2);
+        char src[160];
+        if (wn.from_station) snprintf(src, sizeof(src), "%s%sYour weather station", wx_place,
+                                       wx_place[0] ? "  " LV_SYMBOL_BULLET "  " : "");
+        else snprintf(src, sizeof(src), "%s", wx_place);
+        ui_set_label(ss_wx_src, src);
         for (int k = 0; k < WX_FC_DAYS; k++) {
-            if (k < wx_fc_n) {
+            if (wx_have && k < wx_fc_n) {
                 char ft[24];
                 snprintf(ft, sizeof(ft), "%.0f\xC2\xB0 / %.0f\xC2\xB0", (double)wx_fc_hi[k], (double)wx_fc_lo[k]);
                 ui_set_label(ss_wx_fc_day[k], wx_fc_day[k]);
@@ -798,7 +864,8 @@ static void ss_wx_tick(void)
     } else {
         ui_set_label(ss_wx_temp, "");
         ui_set_label(ss_wx_cond, "");
-        ui_set_label(ss_wx_detail, wx_status);
+        ui_set_label(ss_wx_detail, wx_src != WX_SRC_OPENMETEO && st_status[0] ? st_status : wx_status);
+        ui_set_label(ss_wx_detail2, "");
         ui_set_label(ss_wx_src, "");
     }
     lv_obj_invalidate(ss_wx_icon);

@@ -519,6 +519,7 @@ static void ss_wx_layout(int style)
  * levels in a fine 8 x 8 pattern gives a smooth fade.  It is drawn once per
  * change of weather into a 32 px wide strip (38 KB of PSRAM) that the sky
  * object repeats across the screen. */
+#include "src/misc/cache/instance/lv_image_cache.h"   /* lv_image_cache_drop() */
 #define WX_SKY_TILE_W 32
 #define WX_SKY_H      600
 static uint16_t      *ss_wx_sky_px = NULL;

@@ -701,7 +701,7 @@ static void web_ha_status(web_out_t *o, const web_ha_check_t *c, const char *ok_
 static esp_err_t web_send_page(httpd_req_t *req, const char *notice, bool notice_ok)
 {
     /* 64 KB (in PSRAM): the Home Assistant switch list can add ~20 KB. */
-    web_out_t o = { .buf = heap_caps_malloc(65536, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT), .len = 0, .cap = 65536 };
+    web_out_t o = { .buf = heap_caps_malloc(98304, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT), .len = 0, .cap = 98304 };
     if (o.buf == NULL) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "No memory");
     o.buf[0] = '\0';
 
@@ -912,7 +912,57 @@ static esp_err_t web_send_page(httpd_req_t *req, const char *notice, bool notice
     web_add_escaped(&o, wx_location);
     web_add(&o, "'><p class='small'>");
     web_add_escaped(&o, wx_status);
-    web_add(&o, " &middot; weather from Open-Meteo (free, no account).</p></section>");
+    web_add(&o, " &middot; weather from Open-Meteo (free, no account).</p>");
+
+    /* your own weather station */
+    web_add(&o, "<div class='row'><div><label>Weather screensaver style</label><select name='wx_style'>"
+                "<option value='1'%s>Big and bold</option><option value='2'%s>Sky scene</option>"
+                "<option value='3'%s>Clock first</option><option value='0'%s>Classic (as before)</option>"
+                "</select></div><div></div></div>",
+            wx_style == 1 ? " selected" : "", wx_style == 2 ? " selected" : "",
+            wx_style == 3 ? " selected" : "", wx_style == 0 ? " selected" : "");
+    web_add(&o, "<div class='row'><div><label>Current readings from</label>"
+                "<select name='wx_src' id='wxsrc' onchange='wxShow()'>"
+                "<option value='0'%s>Open-Meteo (the location above)</option>"
+                "<option value='1'%s>My weather station, through Home Assistant</option>"
+                "<option value='2'%s>My weather station, directly (Ecowitt gateway, CumulusMX)</option>"
+                "</select></div><div><label>Sky-coloured background</label><select name='wx_sky'>"
+                "<option value='1'%s>On</option><option value='0'%s>Off (black)</option></select></div></div>",
+            wx_src == 0 ? " selected" : "", wx_src == 1 ? " selected" : "", wx_src == 2 ? " selected" : "",
+            wx_sky ? " selected" : "", wx_sky ? "" : " selected");
+    struct { const char *label, *name, *ph; const char *val; } wxf[] = {
+        { "Weather entity", "wx_ha_w", "e.g. weather.home or weather.backyard", wx_ha_weather },
+        { "Temperature sensor (optional)", "wx_ha_t", "e.g. sensor.outdoor_temperature", wx_ha_temp },
+        { "Humidity sensor (optional)", "wx_ha_h", "e.g. sensor.outdoor_humidity", wx_ha_hum },
+        { "Wind speed sensor (optional)", "wx_ha_ws", "e.g. sensor.wind_speed", wx_ha_wind },
+        { "Pressure sensor (optional)", "wx_ha_p", "e.g. sensor.relative_pressure", wx_ha_press },
+    };
+    web_add(&o, "<div id='wxha'><p class='small'>Uses the Home Assistant address and token above. "
+                "Give a weather entity, single sensors, or both (a sensor wins over the entity's own value). "
+                "Ecowitt, Davis, Tempest and Ambient stations all work this way.</p><div class='row'>");
+    for (size_t k = 0; k < sizeof(wxf) / sizeof(wxf[0]); k++) {
+        web_add(&o, "<div><label>%s</label><input type='text' name='%s' maxlength='78' placeholder='%s' value='",
+                wxf[k].label, wxf[k].name, wxf[k].ph);
+        web_add_escaped(&o, wxf[k].val);
+        web_add(&o, "'></div>");
+    }
+    web_add(&o, "</div></div><div id='wxloc'><label>Station address</label>"
+                "<input type='text' name='wx_url' maxlength='126' "
+                "placeholder='e.g. http://192.168.1.50/get_livedata_info' value='");
+    web_add_escaped(&o, wx_url);
+    web_add(&o, "'><p class='small'>An Ecowitt gateway: <i>http://its-address/get_livedata_info</i> &middot; "
+                "CumulusMX: <i>http://its-address:8998/realtimegauges.txt</i> (any web address that gives "
+                "JSON with temperature, humidity, wind and pressure works too).</p></div>"
+                "<div id='wxin'><label>Indoor temperature sensor in Home Assistant (optional)</label>"
+                "<input type='text' name='wx_ha_in' maxlength='78' placeholder='e.g. sensor.living_room_temperature' value='");
+    web_add_escaped(&o, wx_ha_indoor);
+    web_add(&o, "'><p class='small'>");
+    web_add_escaped(&o, st_status[0] ? st_status : "Readings are checked every minute while the Weather "
+                                                   "screensaver is chosen; the forecast still comes from Open-Meteo.");
+    web_add(&o, "</p></div><script>function wxShow(){var v=document.getElementById('wxsrc').value;"
+                "document.getElementById('wxha').style.display=v=='1'?'':'none';"
+                "document.getElementById('wxloc').style.display=v=='2'?'':'none';"
+                "document.getElementById('wxin').style.display=v=='0'?'none':'';}wxShow();</script></section>");
 
 
     /* Alarms and sleep timer: the amp switching */
@@ -1240,6 +1290,21 @@ static esp_err_t web_post_save(httpd_req_t *req)
         web_field(body, "wx_loc", loc, sizeof(loc));
         web_field(body, "wx_units", v, sizeof(v));
         weather_set(loc, web_clamp_int(v, 0, 1, wx_units));
+        char hw[80], ht[80], hh[80], hws[80], hp[80], hin[80], url[128];
+        web_field(body, "wx_ha_w", hw, sizeof(hw));
+        web_field(body, "wx_ha_t", ht, sizeof(ht));
+        web_field(body, "wx_ha_h", hh, sizeof(hh));
+        web_field(body, "wx_ha_ws", hws, sizeof(hws));
+        web_field(body, "wx_ha_p", hp, sizeof(hp));
+        web_field(body, "wx_ha_in", hin, sizeof(hin));
+        web_field(body, "wx_url", url, sizeof(url));
+        web_field(body, "wx_src", v, sizeof(v));
+        const int src = web_clamp_int(v, 0, 2, wx_src);
+        web_field(body, "wx_sky", v, sizeof(v));
+        const bool sky = web_clamp_int(v, 0, 1, wx_sky ? 1 : 0) != 0;
+        web_field(body, "wx_style", v, sizeof(v));
+        const int style = web_clamp_int(v, 0, WX_STYLE_COUNT - 1, wx_style);
+        weather_set_station(src, sky, style, hw, ht, hh, hws, hp, hin, url);
     }
     /* Room order: sort by the chosen positions.  A room moved up goes ahead
      * of the one that kept that number, and a room moved down goes after it,
